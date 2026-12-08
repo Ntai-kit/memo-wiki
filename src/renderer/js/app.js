@@ -30,6 +30,7 @@ import * as videos from './videos.js';
 import * as datatools from './datatools.js';
 import * as folders from './folders.js';
 import * as confirmDialog from './confirm.js';
+import { AUTOSAVE_DELAY_MS, createSerialQueue, createDebouncer, fieldsKey } from './autosave.js';
 
 const titleInput = document.getElementById('page-title');
 const saveStatus = document.getElementById('save-status');
@@ -38,6 +39,40 @@ const mapPane = document.getElementById('map-pane');
 const trashBanner = document.getElementById('trash-banner');
 
 let currentPageId = null; // 開いているページのID(未保存の新規ページは null)
+
+/* ---------- 自動保存 ----------
+   本文・タイトル・サブタイトル・トップ画像が変わったら、打つ手が止まってから
+   AUTOSAVE_DELAY_MS 後に保存する。前回保存した(または開いた)ときの内容と同じなら保存しない。
+   保存は saveQueue で1件ずつ行い、自動保存と Ctrl+S が重なっても同時に書き込まない
+   (重なると、新規ページが2つできることがある)。 */
+const saveQueue = createSerialQueue();
+const autosaver = createDebouncer(() => {
+  // 失敗は saveCurrentPage が画面に出している。未保存のままにして、次の編集でまた保存を試みる
+  saveCurrentPage({ auto: true }).catch(() => (dirty = true));
+}, AUTOSAVE_DELAY_MS);
+let lastSavedKey = '';   // 前回保存した(または開いた)ときの内容(fieldsKey)
+let dirty = false;       // 保存していない変更があるか
+
+/** 編集されたかもしれないときに呼ぶ。内容が変わっていれば自動保存を予約する */
+function markDirty() {
+  if (fieldsKey(collectFields()) === lastSavedKey) {
+    // 元に戻した(または開いただけ)なら保存しない
+    autosaver.cancel();
+    if (dirty) setStatus('');
+    dirty = false;
+    return;
+  }
+  if (!dirty) setStatus('未保存の変更があります');
+  dirty = true;
+  autosaver.schedule();
+}
+
+/** いまの編集内容を「保存済み」として覚える(ページを開いた直後・保存した直後) */
+function markClean(fields = collectFields()) {
+  autosaver.cancel();
+  lastSavedKey = fieldsKey(fields);
+  dirty = false;
+}
 
 /* ---------- ページ操作 ---------- */
 
@@ -65,6 +100,7 @@ async function openPage(pageId) {
   trashBanner.hidden = !page.trashedAt;
   editor.setHTML(page.html);
   toc.refresh(); // 保存されていた目次を最新の見出しで作り直す
+  markClean(); // 開いただけでは保存しない(目次を作り直した分も含めて「保存済み」とみなす)
   pages.setActive(page.id);
   setStatus('');
   showEditor(); // マップから開いた場合はエディタに戻る
@@ -83,17 +119,41 @@ async function upgradeVideosInBackground(pageId) {
   }
 }
 
-/** 編集中のページを保存する */
-async function saveCurrentPage({ silent = false } = {}) {
-  const fields = collectFields();
-  // まっさらな新規ページ(タイトルも本文も空)は保存しない
-  if (currentPageId === null && !fields.title && !editor.element().textContent.trim()) return;
+/**
+ * 編集中のページを保存する。
+ * silent … ページの切り替えなどの前に保存する(表示を出さない。変わっていなければ保存しない)
+ * auto   … 自動保存(変わっていなければ保存しない)
+ * どちらでもなければ「保存」ボタン・Ctrl+S で、変わっていなくても保存する。
+ * 保存できなかったときは画面に出してから失敗を返す(呼んだ側は先へ進まない)。
+ */
+function saveCurrentPage({ silent = false, auto = false } = {}) {
+  return saveQueue.run(async () => {
+    const fields = collectFields();
+    // まっさらな新規ページ(タイトルも本文も空)は保存しない
+    if (currentPageId === null && !fields.title && !editor.element().textContent.trim()) return;
+    if ((silent || auto) && currentPageId !== null && fieldsKey(fields) === lastSavedKey) return;
 
-  const page = await api.savePage(currentPageId, fields);
-  currentPageId = page.id;
-  await pages.refresh();
-  pages.setActive(page.id);
-  if (!silent) setStatus(`保存しました(${new Date().toLocaleTimeString()})`);
+    let page;
+    try {
+      page = await api.savePage(currentPageId, fields);
+    } catch (error) {
+      console.error('[app] ページを保存できませんでした', error);
+      setStatus('保存できませんでした');
+      throw error;
+    }
+    currentPageId = page.id;
+    // 保存を待つあいだに打った分は、まだ保存していない変更として残す
+    lastSavedKey = fieldsKey(fields);
+    if (fieldsKey(collectFields()) === lastSavedKey) {
+      autosaver.cancel();
+      dirty = false;
+    }
+    await pages.refresh();
+    pages.setActive(page.id);
+    const time = new Date().toLocaleTimeString();
+    if (auto) setStatus(dirty ? '未保存の変更があります' : `自動保存しました(${time})`);
+    else if (!silent) setStatus(`保存しました(${time})`);
+  });
 }
 
 /**
@@ -119,6 +179,7 @@ function clearEditor() {
   folders.setSelected('');
   trashBanner.hidden = true;
   editor.setHTML('');
+  markClean();
   pages.setActive(null); // 一覧に消したページの選択が残らないようにする
 }
 
@@ -182,14 +243,6 @@ async function emptyTrash() {
   setStatus(`${trashed.length}ページを完全に削除しました`);
 }
 
-/** 選択欄でフォルダを選び直したら、すぐにそのフォルダへ移す */
-async function changeFolder(folderId) {
-  pages.setCurrentFolder(folderId);
-  if (currentPageId === null) return; // 新規ページは保存するときに入る
-  await api.movePage(currentPageId, folderId);
-  await pages.refresh();
-}
-
 /**
  * タイトルだけの新規ページを作る(リンクダイアログの
  * 「新しいページを作ってリンク」から使われる)。
@@ -199,6 +252,28 @@ async function createPageByTitle(title) {
   await pages.refresh();
   pages.setActive(currentPageId);
   return page;
+}
+
+/**
+ * ウィンドウを閉じる前に保存し、閉じてよいかをメイン側に返す。
+ * 保存できなければいったん閉じるのをやめ、保存せずに閉じるかを確かめる。
+ */
+async function closeAfterSaving() {
+  autosaver.cancel();
+  try {
+    await saveCurrentPage({ silent: true });
+  } catch {
+    api.closeResult(false); // 失敗は saveCurrentPage が画面に出している
+    const ok = await confirmDialog.ask({
+      title: '保存できませんでした',
+      message: 'このまま閉じると、最後に保存してからの変更は失われます。\n保存せずに閉じますか?',
+      okLabel: '保存せずに閉じる',
+      danger: true,
+    });
+    if (ok) api.closeResult(true);
+    return;
+  }
+  api.closeResult(true);
 }
 
 /** ツールバー右端に保存状態を表示する */
@@ -235,7 +310,7 @@ async function main() {
       pages.setCurrentFolder(folderId);
     },
     // 開いているページの入り先がひとつ上の階層に変わっていることがあるので、
-    // 保存されている入り先に選択欄を合わせ直す(合わせないと、次の保存で未分類へ移ってしまう)
+    // 保存されている入り先に合わせ直す(合わせないと、次の保存で未分類へ移ってしまう)
     folderDeleted: async () => {
       if (currentPageId === null) return;
       const page = await api.loadPage(currentPageId);
@@ -245,11 +320,23 @@ async function main() {
     deleteForever,
     emptyTrash,
   });
-  folders.init(changeFolder);
   search.init();
   images.init();
   paste.init(); // 貼り付け・ドロップの受け口(内容を浄化してから挿入)
-  cover.init(() => setStatus('未保存の変更があります'));
+  cover.init(markDirty);
+
+  // 自動保存のきっかけ。本文は文字の入力だけでなく、画像・リンクカード・目次の挿入など
+  // DOM の変化をすべて拾う(中身が変わっていなければ markDirty が何もしない)
+  titleInput.addEventListener('input', markDirty);
+  new MutationObserver(markDirty).observe(editor.element(), {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+  });
+
+  // ウィンドウを閉じる前に保存する(メイン側が保存を頼み、結果を待ってから閉じる)
+  api.onBeforeClose(closeAfterSaving);
   links.init({ navigate: openPage, createPage: createPageByTitle });
   graph.init(openPage); // マップのノードをクリックしたらそのページを開く
   updates.init(); // 自動アップデートの通知バー

@@ -22,6 +22,7 @@
     <symbol id="i-folder-plus" viewBox="0 0 24 24">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 10.5v5M9.5 13h5" />
     </symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5" /></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24">
       <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
@@ -75,9 +76,12 @@
       <!-- 一覧の見出し。ページ一覧とごみ箱で中身が切り替わる -->
       <div id="list-header">
         <span id="list-title">ページ</span>
+        <!-- 並べ替え。押すと下のメニューが開く。文字には今の並べ方を出す -->
+        <button id="btn-sort" aria-haspopup="menu" aria-expanded="false" aria-controls="sort-menu"><svg class="icon" aria-hidden="true"><use href="#i-sort" /></svg><span class="btn-label"></span></button>
         <button id="btn-new-folder" title="新しいフォルダを作る"><svg class="icon" aria-hidden="true"><use href="#i-folder-plus" /></svg>フォルダ</button>
         <button id="btn-empty-trash" class="btn-danger" title="ごみ箱のページをすべて完全に削除する" hidden>空にする</button>
         <button id="btn-trash-back" title="ページ一覧に戻る" hidden><svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>戻る</button>
+        <ul id="sort-menu" role="menu" aria-label="並べ替え" hidden></ul>
       </div>
       <ul id="page-list"></ul>
       <button id="btn-trash" title="ごみ箱へ移したページを見る"><svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg><span class="btn-label">ごみ箱</span></button>
@@ -133,12 +137,7 @@
         <div id="page-header">
           <button id="btn-cover-add" title="ページ上部に大きな画像を追加する"><svg class="icon" aria-hidden="true"><use href="#i-image" /></svg>トップ画像を追加</button>
           <input id="page-title" type="text" placeholder="ページタイトル" />
-          <input id="page-subtitle" type="text" placeholder="サブタイトル(1行の説明)" />
-          <label id="page-folder-row" title="このページを入れるフォルダ">
-            フォルダ
-            <select id="page-folder"></select>
-          </label>
-        </div>
+          <input id="page-subtitle" type="text" placeholder="サブタイトル(1行の説明)" />        </div>
 
         <!-- 本文(contenteditable によるWYSIWYG編集) -->
         <div id="editor" contenteditable="true" spellcheck="false"></div>
@@ -272,12 +271,12 @@
       <p>
         一覧の上の <b>「フォルダ」</b> でフォルダを作れます。フォルダの中にフォルダも作れます。
         ページやフォルダは、フォルダの見出しへドラッグすると移せます。
-        タイトルの下の「フォルダ」欄から選んで移すこともできます。
       </p>
       <ul>
         <li>フォルダの見出しを<b>クリック</b>すると、そのフォルダを選びます。<b>ダブルクリック</b>で開閉します</li>
         <li>「新規ページ」「フォルダ」は、選んでいるフォルダの中に作ります</li>
         <li>見出しにマウスを乗せると「名前」「×」が出ます。フォルダを消しても、中のページは消えずにひとつ上へ移ります</li>
+        <li>一覧の上の並べ替えボタン(はじめは <b>「更新順」</b>)で、フォルダの中のページを更新日時の順か名前の順に並べ替えられます。フォルダどうしはいつも名前の順です</li>
       </ul>
 
       <h3>ごみ箱</h3>
@@ -300,7 +299,7 @@
       <h3>探す・保存する</h3>
       <p>
         左上の検索欄に文字を入れると、タイトルと本文の両方から探します。<br />
-        保存は別のメモに移るときに自動で行われます。すぐ保存したいときは
+        書く手を止めて少したつと、自動で保存されます。別のメモに移るときと、アプリを閉じるときにも保存されます。すぐ保存したいときは
         <b>「保存」</b> か <b>Ctrl + S</b> です。
       </p>
 

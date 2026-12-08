@@ -41,6 +41,10 @@ export const exportData = () => api.exportData();
 // ウィンドウの再描画(ダイアログを閉じた跡が残る環境への対策)
 export const repaintWindow = () => api.repaintWindow();
 
+// ウィンドウを閉じる前の保存
+export const onBeforeClose = (callback) => api.onBeforeClose(callback);
+export const closeResult = (close) => api.closeResult(close);
+
 // アプリのバージョン
 export const getVersion = () => api.getVersion();
 

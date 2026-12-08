@@ -52,6 +52,10 @@ contextBridge.exposeInMainWorld('memoAPI', {
   // ウィンドウの再描画(ダイアログを閉じた跡が残る環境への対策)
   repaintWindow: () => ipcRenderer.invoke('window:repaint'),
 
+  // ウィンドウを閉じる前の保存。メイン側から頼まれたら保存し、閉じてよいか(true/false)を返す
+  onBeforeClose: (callback) => ipcRenderer.on('window:before-close', () => callback()),
+  closeResult: (close) => ipcRenderer.invoke('window:close-result', close === true),
+
   // アプリのバージョン
   getVersion: () => ipcRenderer.invoke('app:version'),
 

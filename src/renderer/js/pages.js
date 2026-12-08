@@ -3,6 +3,7 @@
  *
  * 責務:
  *   - 全ページ一覧の描画(フォルダごとにまとめ、開閉できる。フォルダは入れ子にできる)
+ *   - 並べ替えメニュー(フォルダの中のページの並べ方。フォルダどうしは名前順のまま)
  *   - 検索結果一覧の描画(search.js から呼ばれる)
  *   - ごみ箱の一覧の描画(元に戻す・完全に削除・自動で削除されるまでの日数)
  *   - 現在開いているページのハイライト
@@ -16,9 +17,13 @@
 import * as api from './api.js';
 import * as folders from './folders.js';
 import * as confirmDialog from './confirm.js';
+import { SORTS, sortPages, normalizeSort } from './sort.js';
 
 const listEl = document.getElementById('page-list');
 const listTitle = document.getElementById('list-title');
+const sortBtn = document.getElementById('btn-sort');
+const sortLabel = sortBtn.querySelector('.btn-label');
+const sortMenu = document.getElementById('sort-menu');
 const newFolderBtn = document.getElementById('btn-new-folder');
 const emptyTrashBtn = document.getElementById('btn-empty-trash');
 const backBtn = document.getElementById('btn-trash-back');
@@ -28,6 +33,8 @@ const trashLabel = trashBtn.querySelector('.btn-label');
 
 /** 閉じているフォルダを覚えておく場所(この端末の中だけの表示の好み) */
 const COLLAPSED_KEY = 'memo-wiki.collapsedFolders';
+/** 選んだ並べ方を覚えておく場所(閉じているフォルダと同じく、この端末の中だけの表示の好み) */
+const SORT_KEY = 'memo-wiki.pageSort';
 /** ドラッグ中のページID・フォルダIDを運ぶときの種類名 */
 const PAGE_DRAG = 'application/x-memo-page';
 const FOLDER_DRAG = 'application/x-memo-folder';
@@ -39,6 +46,7 @@ let handlers = null;    // app.js から受け取る処理
 let activeId = null;    // 現在開いているページID
 let mode = 'pages';     // 'pages'(通常の一覧) | 'trash'(ごみ箱)
 let collapsed = loadCollapsed();
+let sortId = loadSort();   // ページの並べ方(sort.js の SORTS の id)
 let folderList = [];    // 最後に描画したときのフォルダ一覧(ドロップ先の判定に使う)
 let trashDays = 30;     // ごみ箱のページが自動で削除されるまでの日数(main から受け取る)
 /**
@@ -65,6 +73,7 @@ export function init(options) {
   backBtn.addEventListener('click', showPages);
   emptyTrashBtn.addEventListener('click', () => handlers.emptyTrash());
   api.trashDays().then((days) => (trashDays = days));
+  initSortMenu();
 }
 
 /** いまの表示(ページ一覧 / ごみ箱)を描き直す */
@@ -125,6 +134,8 @@ function setMode(next) {
   mode = next;
   const inTrash = mode === 'trash';
   listTitle.textContent = inTrash ? 'ごみ箱' : 'ページ';
+  sortBtn.hidden = inTrash; // ごみ箱はごみ箱へ移した順のまま
+  if (inTrash) closeSortMenu(false);
   newFolderBtn.hidden = inTrash;
   emptyTrashBtn.hidden = !inTrash;
   backBtn.hidden = !inTrash;
@@ -144,8 +155,9 @@ async function updateTrashCount() {
  * フォルダの階層どおりにまとめて描画する。
  * フォルダが1つも無いうちは、これまでどおりの平らな一覧にする。
  */
-function renderGrouped(pages) {
+function renderGrouped(allPages) {
   listEl.innerHTML = '';
+  const pages = sortPages(allPages, sortId);
   const toItem = (p) => ({ id: p.id, title: p.title, snippet: p.subtitle || '' });
 
   if (folderList.length === 0) {
@@ -391,6 +403,110 @@ function renderTrash(items) {
 function daysLeft(trashedAt) {
   const deadline = Date.parse(trashedAt) + trashDays * DAY_MS;
   return Math.max(0, Math.ceil((deadline - Date.now()) / DAY_MS));
+}
+
+/* ---------- 並べ替えメニュー ---------- */
+
+function initSortMenu() {
+  sortBtn.addEventListener('click', () => (sortMenu.hidden ? openSortMenu() : closeSortMenu(false)));
+  sortMenu.addEventListener('keydown', onSortMenuKey);
+  // メニューの外を押したら閉じる
+  document.addEventListener('mousedown', (e) => {
+    if (!sortMenu.hidden && !sortMenu.contains(e.target) && !sortBtn.contains(e.target)) {
+      closeSortMenu(false);
+    }
+  });
+  renderSortMenu();
+}
+
+/** ボタンの文字とメニューの項目を、今の並べ方に合わせて作り直す */
+function renderSortMenu() {
+  const current = SORTS.find((s) => s.id === sortId);
+  sortLabel.textContent = current.short;
+  sortBtn.title = `ページの並べ方を選ぶ(いまは「${current.label}」)`;
+
+  sortMenu.innerHTML = '';
+  SORTS.forEach((s, i) => {
+    if (i > 0 && SORTS[i - 1].group !== s.group) {
+      const sep = document.createElement('li');
+      sep.setAttribute('role', 'separator');
+      sortMenu.appendChild(sep);
+    }
+    const li = document.createElement('li');
+    li.setAttribute('role', 'menuitemradio');
+    li.setAttribute('aria-checked', String(s.id === sortId));
+    li.tabIndex = -1;
+    li.dataset.sortId = s.id;
+    const check = document.createElement('span');
+    check.className = 'sort-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = s.id === sortId ? '✓' : '';
+    li.append(check, s.label);
+    li.addEventListener('click', () => chooseSort(s.id));
+    sortMenu.appendChild(li);
+  });
+}
+
+const sortItems = () => [...sortMenu.querySelectorAll('[role="menuitemradio"]')];
+
+/** メニューを開き、今の並べ方の項目にフォーカスを移す(矢印キーですぐ選べるように) */
+function openSortMenu() {
+  sortMenu.hidden = false;
+  sortBtn.setAttribute('aria-expanded', 'true');
+  (sortMenu.querySelector('[aria-checked="true"]') || sortItems()[0]).focus();
+}
+
+/** メニューを閉じる。キーボードで閉じたときはボタンにフォーカスを戻す */
+function closeSortMenu(focusButton) {
+  if (sortMenu.hidden) return;
+  sortMenu.hidden = true;
+  sortBtn.setAttribute('aria-expanded', 'false');
+  if (focusButton) sortBtn.focus();
+}
+
+function onSortMenuKey(e) {
+  const items = sortItems();
+  const i = items.indexOf(document.activeElement);
+  const focusAt = (n) => items[(n + items.length) % items.length].focus();
+  switch (e.key) {
+    case 'ArrowDown': e.preventDefault(); focusAt(i + 1); break;
+    case 'ArrowUp': e.preventDefault(); focusAt(i - 1); break;
+    case 'Home': e.preventDefault(); focusAt(0); break;
+    case 'End': e.preventDefault(); focusAt(items.length - 1); break;
+    case 'Enter':
+    case ' ':
+      e.preventDefault();
+      if (i >= 0) chooseSort(items[i].dataset.sortId);
+      break;
+    case 'Escape': e.preventDefault(); closeSortMenu(true); break;
+    case 'Tab': closeSortMenu(false); break;
+    default: break;
+  }
+}
+
+async function chooseSort(id) {
+  sortId = normalizeSort(id);
+  saveSort();
+  renderSortMenu();
+  closeSortMenu(true);
+  await refresh();
+}
+
+function loadSort() {
+  try {
+    return normalizeSort(localStorage.getItem(SORT_KEY));
+  } catch {
+    return normalizeSort(null);
+  }
+}
+
+function saveSort() {
+  try {
+    localStorage.setItem(SORT_KEY, sortId);
+  } catch (error) {
+    // 覚えておけなくても、並べ替えそのものはできる(次に起動したときは既定の並びに戻る)
+    console.warn('[pages] 並べ方を覚えておけませんでした', error);
+  }
 }
 
 /* ---------- 共通 ---------- */

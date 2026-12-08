@@ -17,6 +17,7 @@ const protocol = require('./protocol');
 const backup = require('./backup');
 const updater = require('./updater');
 const whatsnew = require('./whatsnew');
+const closeguard = require('./closeguard');
 
 /** メインウィンドウを生成する(生成したウィンドウを返す) */
 function createWindow() {
@@ -32,6 +33,7 @@ function createWindow() {
   });
 
   hardenWindow(win);
+  closeguard.guard(win); // 閉じる前に編集中のページを保存させる
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   return win;
 }
@@ -114,6 +116,7 @@ app.whenReady().then(() => {
   setInterval(purgeOldTrash, PURGE_INTERVAL_MS); // 開いたままでも日をまたげば消えるように
   protocol.registerHandler(storage);     // memo:// で画像を配信
   ipc.register(storage, updater, whatsnew); // IPCハンドラの登録
+  closeguard.register(); // 閉じる前の保存の返事を受け取る口
   updater.init(createWindow());          // ウィンドウ生成 + 自動アップデート開始
 
   // macOS: Dockクリックでウィンドウを再生成

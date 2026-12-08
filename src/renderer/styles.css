@@ -180,6 +180,7 @@ select:focus {
 
 /* 一覧の見出し(ページ / ごみ箱) */
 #list-header {
+  position: relative; /* 並べ替えメニューをこの下に出す */
   display: flex;
   align-items: center;
   gap: 4px;
@@ -209,6 +210,49 @@ select:focus {
 
 #list-header .icon,
 #btn-cover-add .icon { width: 14px; height: 14px; }
+
+/* メニューを開いている間は、押している間と同じ色にして、どのボタンのメニューか分かるようにする */
+#list-header button[aria-expanded="true"] { background: var(--bg-press); }
+
+/* 並べ替えメニュー。今の並べ方にチェックマークを付け、
+   更新日時の並べ方と名前の並べ方の間に区切り線を入れる */
+#sort-menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 12px;
+  z-index: 10;
+  min-width: 190px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+#sort-menu[hidden] { display: none; }
+
+#sort-menu li[role="menuitemradio"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px 0 6px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+#sort-menu li[role="menuitemradio"]:hover,
+#sort-menu li[role="menuitemradio"]:focus { background: var(--bg-hover); outline: none; }
+#sort-menu li[role="menuitemradio"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.sort-check { width: 14px; text-align: center; font-weight: bold; color: var(--accent); }
+
+#sort-menu li[role="separator"] { height: 1px; margin: 4px 6px; background: var(--border); }
 
 /* フォルダの見出し行 */
 #page-list li.folder-row {
@@ -466,26 +510,6 @@ select:focus {
   border: none;
   padding: 4px 0 8px;
   outline: none;
-}
-
-/* ページを入れるフォルダの選択欄 */
-#page-folder-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-#page-folder {
-  height: var(--control-h-sm);
-  padding: 0 4px;
-  font: inherit;
-  font-size: 12px;
-  color: var(--text-sub);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: #fff;
 }
 
 /* ごみ箱にあるページを開いたときの案内 */
