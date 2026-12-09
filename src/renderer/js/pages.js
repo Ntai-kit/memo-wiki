@@ -7,6 +7,7 @@
  *   - 検索結果一覧の描画(search.js から呼ばれる)
  *   - ごみ箱の一覧の描画(元に戻す・完全に削除・自動で削除されるまでの日数)
  *   - 現在開いているページのハイライト
+ *   - 右クリック・中クリックで、ページを新しいウィンドウで開く(newwindow.js)
  *   - フォルダの作成・名前変更・削除と、ドラッグによるページ・フォルダの移動
  *
  * 一覧には「ページ」と「ごみ箱」の2つの表示があり、
@@ -17,6 +18,7 @@
 import * as api from './api.js';
 import * as folders from './folders.js';
 import * as confirmDialog from './confirm.js';
+import * as newWindow from './newwindow.js';
 import { SORTS, sortPages, normalizeSort } from './sort.js';
 
 const listEl = document.getElementById('page-list');
@@ -68,6 +70,7 @@ let currentFolderId = '';
  */
 export function init(options) {
   handlers = options;
+  newWindow.attach(listEl, (target) => target.closest('li[data-page-id]')?.dataset.pageId || null);
   newFolderBtn.addEventListener('click', createFolder);
   trashBtn.addEventListener('click', () => (mode === 'trash' ? showPages() : showTrash()));
   backBtn.addEventListener('click', showPages);

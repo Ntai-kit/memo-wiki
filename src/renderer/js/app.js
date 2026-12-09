@@ -6,6 +6,8 @@
  *   - ページの読み込み・保存・新規作成
  *   - ごみ箱への出し入れと完全な削除
  *   - エディタ画面と関連マップ画面の切り替え
+ *   - ほかのウィンドウやアプリの外(Claude のナレッジのスクリプトなど)での変更に合わせ直す
+ *     (同じページをほかでも書き換えたときの上書き防止)
  *   - 各モジュール(editor / cover / links / images / paste / pages / search /
  *     graph / updates / guide / whatsnew / repaint / toc / videos / datatools / folders)の初期化と連携
  *
@@ -37,6 +39,7 @@ const saveStatus = document.getElementById('save-status');
 const editorPane = document.getElementById('editor-pane');
 const mapPane = document.getElementById('map-pane');
 const trashBanner = document.getElementById('trash-banner');
+const conflictBanner = document.getElementById('conflict-banner');
 
 let currentPageId = null; // 開いているページのID(未保存の新規ページは null)
 
@@ -52,6 +55,19 @@ const autosaver = createDebouncer(() => {
 }, AUTOSAVE_DELAY_MS);
 let lastSavedKey = '';   // 前回保存した(または開いた)ときの内容(fieldsKey)
 let dirty = false;       // 保存していない変更があるか
+let conflicted = false;  // ほかでこのページが変わったのに、こちらにも保存していない変更がある
+let conflictSource = 'unknown'; // どこで変わったか('window' | 'external' | 'unknown')
+let openedUpdatedAt = null;     // 開いた(または最後に保存した)ときのページの updatedAt
+
+/** 変わった場所を、案内の文に使う言い方にする */
+const CHANGED_PLACE = {
+  window: '別のウィンドウで',
+  external: 'アプリの外で',
+  unknown: 'ほかのウィンドウかアプリの外で',
+};
+
+/** 上書きの確認で「やめる」を選んだときの失敗(呼んだ側は先へ進まない) */
+class SaveCancelled extends Error {}
 
 /** 編集されたかもしれないときに呼ぶ。内容が変わっていれば自動保存を予約する */
 function markDirty() {
@@ -72,6 +88,20 @@ function markClean(fields = collectFields()) {
   autosaver.cancel();
   lastSavedKey = fieldsKey(fields);
   dirty = false;
+  setConflicted(false);
+}
+
+/**
+ * 「別のウィンドウで変更されました」の案内を出す / 消す。
+ * source はどこで変わったか('window' | 'external' | 'unknown')
+ */
+function setConflicted(value, source = 'unknown') {
+  conflicted = value;
+  conflictBanner.hidden = !value;
+  if (!value) return;
+  conflictSource = source;
+  conflictBanner.querySelector('span').textContent =
+    `このページは${CHANGED_PLACE[source]}変更されました。`;
 }
 
 /* ---------- ページ操作 ---------- */
@@ -87,12 +117,25 @@ function collectFields() {
   };
 }
 
-/** ページを開く(移動前に編集中の内容を自動保存する) */
+/** ページを開く(移動前に編集中の内容を自動保存する)。開けたら true を返す */
 async function openPage(pageId) {
   await saveCurrentPage({ silent: true });
   const page = await api.loadPage(pageId);
-  if (!page) return;
+  if (!page) return false;
+  showPage(page);
+  showEditor(); // マップから開いた場合はエディタに戻る
+
+  // 昔のバージョンで入れた動画の埋め込みを動画カードに置き換える。
+  // 通信を伴うので待たずに進め、終わったら知らせるだけにする
+  // (置き換えた結果は次に保存されたときにファイルへ反映される)。
+  upgradeVideosInBackground(page.id);
+  return true;
+}
+
+/** 読み込んだページを編集欄に出す(保存はしない) */
+function showPage(page) {
   currentPageId = page.id;
+  openedUpdatedAt = page.updatedAt;
   titleInput.value = page.title;
   cover.setPage({ cover: page.cover, subtitle: page.subtitle });
   folders.setSelected(page.folderId);
@@ -103,12 +146,6 @@ async function openPage(pageId) {
   markClean(); // 開いただけでは保存しない(目次を作り直した分も含めて「保存済み」とみなす)
   pages.setActive(page.id);
   setStatus('');
-  showEditor(); // マップから開いた場合はエディタに戻る
-
-  // 昔のバージョンで入れた動画の埋め込みを動画カードに置き換える。
-  // 通信を伴うので待たずに進め、終わったら知らせるだけにする
-  // (置き換えた結果は次に保存されたときにファイルへ反映される)。
-  upgradeVideosInBackground(page.id);
 }
 
 /** 開いているページの古い動画埋め込みを、裏で動画カードに置き換える */
@@ -125,23 +162,55 @@ async function upgradeVideosInBackground(pageId) {
  * auto   … 自動保存(変わっていなければ保存しない)
  * どちらでもなければ「保存」ボタン・Ctrl+S で、変わっていなくても保存する。
  * 保存できなかったときは画面に出してから失敗を返す(呼んだ側は先へ進まない)。
+ *
+ * ほかのウィンドウやアプリの外でこのページが変わっていたら、自動保存では上書きしない。
+ * ページの切り替えなどの前(silent)は上書きしてよいかを確かめ、やめたら SaveCancelled で失敗を返す。
+ * beforeAsk は、その確かめを出す直前に呼ぶ処理(ウィンドウを閉じるときに使う)。
+ * 変わっていると分かっている(conflicted)ときの「保存」ボタン・Ctrl+S は、
+ * 利用者が選んだ操作なので確かめずに上書きする。
+ *
+ * 変わったことの知らせ(data:changed)が届く前に保存することもあるので、
+ * 上書きしてよいと決まっていなければ、保存の直前に savePageIfUnchanged でもう一度確かめる。
  */
-function saveCurrentPage({ silent = false, auto = false } = {}) {
+function saveCurrentPage({ silent = false, auto = false, beforeAsk = () => {} } = {}) {
   return saveQueue.run(async () => {
     const fields = collectFields();
     // まっさらな新規ページ(タイトルも本文も空)は保存しない
     if (currentPageId === null && !fields.title && !editor.element().textContent.trim()) return;
     if ((silent || auto) && currentPageId !== null && fieldsKey(fields) === lastSavedKey) return;
+    if (conflicted && auto) return;
+    if (conflicted && silent) {
+      beforeAsk();
+      if (!(await confirmOverwrite())) throw new SaveCancelled();
+    }
 
     let page;
     try {
-      page = await api.savePage(currentPageId, fields);
+      if (conflicted) {
+        page = await api.savePage(currentPageId, fields); // 上書きすると決まっている
+      } else {
+        const result = await api.savePageIfUnchanged(currentPageId, fields, openedUpdatedAt);
+        if (result.conflict) {
+          // ほかで変わっていた。勝手に上書きせず、案内を出して利用者に選んでもらう
+          autosaver.cancel();
+          setConflicted(true);
+          if (!silent) return;
+          beforeAsk();
+          if (!(await confirmOverwrite())) throw new SaveCancelled();
+          page = await api.savePage(currentPageId, fields);
+        } else {
+          page = result.page;
+        }
+      }
     } catch (error) {
+      if (error instanceof SaveCancelled) throw error;
       console.error('[app] ページを保存できませんでした', error);
       setStatus('保存できませんでした');
       throw error;
     }
     currentPageId = page.id;
+    openedUpdatedAt = page.updatedAt;
+    setConflicted(false);
     // 保存を待つあいだに打った分は、まだ保存していない変更として残す
     lastSavedKey = fieldsKey(fields);
     if (fieldsKey(collectFields()) === lastSavedKey) {
@@ -154,6 +223,69 @@ function saveCurrentPage({ silent = false, auto = false } = {}) {
     if (auto) setStatus(dirty ? '未保存の変更があります' : `自動保存しました(${time})`);
     else if (!silent) setStatus(`保存しました(${time})`);
   });
+}
+
+/** ほかでの変更を、こちらの内容で上書きしてよいかを確かめる */
+function confirmOverwrite() {
+  const place = CHANGED_PLACE[conflictSource];
+  return confirmDialog.ask({
+    title: `${place}変更されています`,
+    message: `このページは${place}変更されました。\nこのウィンドウの内容で上書きして保存しますか?`,
+    okLabel: '上書きして保存',
+    danger: true,
+  });
+}
+
+/**
+ * ほかのウィンドウやアプリの外でデータが変わったときに呼ばれる。
+ * 一覧を作り直し、開いているページが変わっていれば合わせ直す。
+ * @param {{kind: string, pageId: string|null, source: 'window'|'external'}} change
+ */
+async function onDataChanged({ kind, pageId, source }) {
+  await pages.refresh();
+  pages.setActive(currentPageId);
+  if (currentPageId === null) return;
+  const isCurrent = pageId === currentPageId || kind === 'trashEmptied' || kind === 'folders';
+  if (!isCurrent) return;
+
+  const page = await api.loadPage(currentPageId);
+  const edited = fieldsKey(collectFields()) !== lastSavedKey;
+
+  // 本文が変わった(または消えた)
+  if (!page || kind === 'saved') {
+    if (!edited) {
+      await reloadCurrentPage(source);
+    } else if (!page || page.updatedAt !== openedUpdatedAt) {
+      // こちらにも保存していない変更がある。勝手に上書きも破棄もせず、利用者に選んでもらう
+      // (updatedAt が開いたときのままなら、中身は変わっていないので何もしない)
+      autosaver.cancel();
+      setConflicted(true, source);
+    }
+    return;
+  }
+
+  // フォルダの移動・ごみ箱への出し入れ。本文はそのままで、入り先と案内だけを合わせる
+  // (合わせないと、次の保存で元のフォルダへ戻してしまう)
+  folders.setSelected(page.folderId);
+  pages.setCurrentFolder(page.folderId);
+  trashBanner.hidden = !page.trashedAt;
+  if (!edited) markClean();
+}
+
+/**
+ * 開いているページを保存されている内容で読み直す(このウィンドウの未保存の変更は捨てる)。
+ * ページがもう無ければ編集欄を空にする。source はどこで変わったか(表示の文に使う)
+ */
+async function reloadCurrentPage(source = conflictSource) {
+  const place = CHANGED_PLACE[source] || CHANGED_PLACE.unknown;
+  const page = await api.loadPage(currentPageId);
+  if (page) {
+    showPage(page);
+    setStatus(`${place}変更された内容を読み込みました`);
+  } else {
+    clearEditor();
+    setStatus(`このページは${place}削除されました`);
+  }
 }
 
 /**
@@ -261,8 +393,11 @@ async function createPageByTitle(title) {
 async function closeAfterSaving() {
   autosaver.cancel();
   try {
-    await saveCurrentPage({ silent: true });
-  } catch {
+    // 上書きの確認を出すときは、閉じるのをいったんやめてメイン側の待ち時間を止める
+    // (止めないと、確認に答えるあいだに「保存が終わりませんでした」が出てしまう)
+    await saveCurrentPage({ silent: true, beforeAsk: () => api.closeResult(false) });
+  } catch (error) {
+    if (error instanceof SaveCancelled) return; // 上書きをやめた。閉じずにこのページに残る
     api.closeResult(false); // 失敗は saveCurrentPage が画面に出している
     const ok = await confirmDialog.ask({
       title: '保存できませんでした',
@@ -337,6 +472,11 @@ async function main() {
 
   // ウィンドウを閉じる前に保存する(メイン側が保存を頼み、結果を待ってから閉じる)
   api.onBeforeClose(closeAfterSaving);
+
+  // ほかのウィンドウでの変更に合わせる
+  api.onDataChanged(onDataChanged);
+  document.getElementById('btn-conflict-reload').addEventListener('click', () => reloadCurrentPage());
+  document.getElementById('btn-conflict-overwrite').addEventListener('click', () => saveCurrentPage());
   links.init({ navigate: openPage, createPage: createPageByTitle });
   graph.init(openPage); // マップのノードをクリックしたらそのページを開く
   updates.init(); // 自動アップデートの通知バー
@@ -394,9 +534,14 @@ async function main() {
     }
   });
 
+  // 「新しいウィンドウで開く」で作られたウィンドウなら、指定されたページを開く。
+  // ほかのウィンドウですでにお知らせやガイドを出しているので、ここでは出さない
+  await pages.refresh();
+  const requestedId = new URLSearchParams(location.search).get('page');
+  if (requestedId && (await openPage(requestedId))) return;
+
   // 最後に編集したページを開く。
   // まだ1つも無ければ(初回起動)、使い方ガイドを出す
-  await pages.refresh();
   const all = await api.listPages();
   if (all.length > 0) await openPage(all[0].id);
 

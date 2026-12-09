@@ -14,6 +14,7 @@
  *       ・内部リンク → そのページへ移動
  *       ・外部リンク、リンクカード → 既定ブラウザで開く
  *       ・Ctrl+クリック → そのリンク/カード/埋め込みを編集する
+ *       ・内部リンクの右クリック・中クリック → 新しいウィンドウで開く(newwindow.js)
  *
  * 編集の対象は2種類ある:
  *   文字リンク  … <a> を書き換える(editingAnchor)
@@ -35,6 +36,7 @@ import * as api from './api.js';
 import * as editor from './editor.js';
 import * as embeds from './embeds.js';
 import * as videos from './videos.js';
+import * as newWindow from './newwindow.js';
 
 const dialog = document.getElementById('link-dialog');
 const filterInput = document.getElementById('link-page-filter');
@@ -117,6 +119,7 @@ export function init(handlers) {
 
   // 本文中のリンクのクリック処理
   editor.element().addEventListener('click', handleLinkClick);
+  newWindow.attach(editor.element(), (target) => target.closest('a[data-page-id]')?.dataset.pageId || null);
 }
 
 /**

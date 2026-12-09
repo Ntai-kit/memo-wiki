@@ -84,6 +84,12 @@ let pagesDir = '';
 let imagesDir = '';
 let foldersFile = '';
 
+/**
+ * このプロセスが最後に書いた内容(ファイルのパス → 内容。削除したときは null)。
+ * アプリの外(ナレッジのスクリプトなど)での変更を watcher.js が見分けるのに使う。
+ */
+const ownWrites = new Map();
+
 /** 保存先フォルダを準備する(userData/data 以下) */
 function init(userDataPath) {
   const dataDir = path.join(userDataPath, 'data');
@@ -201,6 +207,37 @@ function savePage(id, fields = {}) {
 }
 
 /**
+ * 開いたあとにほかで変わっていなければ、ページを保存する。
+ * baseUpdatedAt は画面がページを開いた(または最後に保存した)ときの updatedAt。
+ * 保存されているページの updatedAt と違う、またはページが消えていたら、
+ * 保存せずに { conflict: true } を返す(ほかのウィンドウやアプリの外での変更を上書きしないため)。
+ * 保存したら { page } を返す。id が null(新規)なら比べずに保存する。
+ */
+function savePageIfUnchanged(id, fields, baseUpdatedAt) {
+  if (id) {
+    const existing = loadPage(id);
+    if (!existing || existing.updatedAt !== baseUpdatedAt) return { conflict: true };
+  }
+  return { page: savePage(id, fields) };
+}
+
+/**
+ * ファイルのいまの中身が、このプロセスが最後に書いた(または消した)ままかどうか。
+ * 一度も書いていないファイルや、読めないファイルは「外で変わった」として false を返す
+ * (読み直すだけなので、迷ったら変わったことにしておく方が安全)。
+ */
+function isOwnChange(file) {
+  if (!ownWrites.has(file)) return false;
+  let current = null;
+  try {
+    current = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') return false;
+  }
+  return current === ownWrites.get(file);
+}
+
+/**
  * ファイルを安全に書き出す。
  *
  * 直接上書きすると、書き込みの途中で電源が切れたときに
@@ -212,6 +249,7 @@ function writeFileAtomic(file, contents) {
   const temp = `${file}.tmp`;
   fs.writeFileSync(temp, contents, 'utf8');
   fs.renameSync(temp, file);
+  ownWrites.set(file, contents);
 }
 
 /** 最初に見つかった undefined/null でない値を返す */
@@ -259,6 +297,7 @@ function restorePage(id) {
 function deletePage(id) {
   const file = pageFile(id);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+  ownWrites.set(file, null);
 }
 
 /** ごみ箱を空にする。消したページの数を返す */
@@ -569,6 +608,8 @@ module.exports = {
   listTrash,
   loadPage,
   savePage,
+  savePageIfUnchanged,
+  isOwnChange,
   movePage,
   trashPage,
   restorePage,

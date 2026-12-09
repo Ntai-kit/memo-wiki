@@ -13,7 +13,7 @@
  * 開発中(npm start)は更新の仕組みが無効になる。
  * ビルドした実行ファイルからの起動時だけ動作する。
  */
-const { app } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const { autoUpdater } = require('electron-updater');
 
 /** 起動後に最初の確認をするまでの待ち時間(起動直後の重い処理を避ける) */
@@ -21,15 +21,12 @@ const FIRST_CHECK_DELAY_MS = 5000;
 /** 2回目以降の確認間隔(6時間) */
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-let mainWindow = null;
-
 /**
- * 初期化。アプリ起動後にウィンドウを渡して1回だけ呼ぶ。
- * @param {BrowserWindow} win 状況を表示するウィンドウ
+ * 初期化。アプリ起動後に1回だけ呼ぶ。
+ * 状況はそのとき開いているすべてのウィンドウに知らせる
+ * (最初のウィンドウを閉じても、ほかのウィンドウで更新を受け取れるように)。
  */
-function init(win) {
-  mainWindow = win;
-
+function init() {
   // 見つかったら自動でダウンロードし、終了時に自動で適用する。
   // (ユーザーが「今すぐ再起動」を押せば、待たずに適用できる)
   // 終了時の適用も画面を出さずに行われる。
@@ -87,10 +84,10 @@ function install() {
   autoUpdater.quitAndInstall(true, true);
 }
 
-/** 画面側に更新の状況を伝える */
+/** 開いているすべてのウィンドウに更新の状況を伝える */
 function notify(status) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('update:status', status);
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('update:status', status);
   }
 }
 

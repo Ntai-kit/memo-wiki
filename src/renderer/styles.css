@@ -513,7 +513,8 @@ select:focus {
 }
 
 /* ごみ箱にあるページを開いたときの案内 */
-#trash-banner {
+#trash-banner,
+#conflict-banner {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -524,9 +525,12 @@ select:focus {
   border-bottom: 1px solid #f0d9a6;
 }
 
-#trash-banner[hidden] { display: none; }
-#trash-banner span { margin-right: auto; }
-#trash-banner button { min-height: var(--control-h-sm); padding: 0 10px; font-size: 12px; }
+#trash-banner[hidden],
+#conflict-banner[hidden] { display: none; }
+#trash-banner span,
+#conflict-banner span { margin-right: auto; }
+#trash-banner button,
+#conflict-banner button { min-height: var(--control-h-sm); padding: 0 10px; font-size: 12px; }
 
 /* ---------- ツールバー ----------
    書式 / 挿入 / ページ操作 の3つのまとまりに分ける。

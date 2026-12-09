@@ -10,6 +10,8 @@ const api = window.memoAPI;
 export const listPages = () => api.listPages();
 export const loadPage = (id) => api.loadPage(id);
 export const savePage = (id, fields) => api.savePage(id, fields);
+export const savePageIfUnchanged = (id, fields, baseUpdatedAt) =>
+  api.savePageIfUnchanged(id, fields, baseUpdatedAt);
 export const deletePage = (id) => api.deletePage(id);
 export const movePage = (id, folderId) => api.movePage(id, folderId);
 export const searchPages = (query) => api.searchPages(query);
@@ -32,6 +34,11 @@ export const saveImage = (data, ext) => api.saveImage(data, ext);
 export const downloadImage = (url) => api.downloadImage(url);
 export const fetchMetadata = (url) => api.fetchMetadata(url);
 export const openExternal = (url) => api.openExternal(url);
+
+// 複数のウィンドウ
+export const openPageInNewWindow = (pageId) => api.openPageInNewWindow(pageId);
+export const showPageMenu = (pageId) => api.showPageMenu(pageId);
+export const onDataChanged = (callback) => api.onDataChanged(callback);
 
 // データの管理(画像の整理・書き出し)
 export const findUnusedImages = (extraTexts) => api.findUnusedImages(extraTexts);

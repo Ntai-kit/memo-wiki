@@ -315,3 +315,60 @@ test('フォルダの一覧が壊れていても、ページはすべて未分�
   assert.equal(pages.length, 1);
   assert.equal(pages[0].folderId, '');
 });
+
+
+test('開いたあとに変わっていなければ保存し、変わっていれば保存しない', (t) => {
+  const { storage, remove } = freshStorage();
+  t.after(remove);
+
+  const page = storage.savePage(null, { title: '元', html: '<p>元</p>' });
+
+  // 開いたときの updatedAt のままなら保存できる
+  const saved = storage.savePageIfUnchanged(page.id, { html: '<p>A</p>' }, page.updatedAt);
+  assert.equal(saved.conflict, undefined);
+  assert.equal(storage.loadPage(page.id).html, '<p>A</p>');
+
+  // ほかで保存されて updatedAt が変わっていたら、保存せずに知らせる
+  const result = storage.savePageIfUnchanged(page.id, { html: '<p>古い画面から</p>' }, page.updatedAt);
+  assert.deepEqual(result, { conflict: true });
+  assert.equal(storage.loadPage(page.id).html, '<p>A</p>');
+
+  // ほかで削除されていたときも保存しない(勝手に作り直さない)
+  storage.deletePage(page.id);
+  assert.deepEqual(storage.savePageIfUnchanged(page.id, { html: 'x' }, saved.page.updatedAt), { conflict: true });
+  assert.equal(storage.loadPage(page.id), null);
+
+  // 新規ページ(id が null)は比べる相手がないのでそのまま保存する
+  const created = storage.savePageIfUnchanged(null, { title: '新規' }, undefined);
+  assert.equal(storage.loadPage(created.page.id).title, '新規');
+});
+
+test('このアプリが書いた変更と、外で書かれた変更を見分けられる', (t) => {
+  const { storage, dir, remove } = freshStorage();
+  t.after(remove);
+  const file = (id) => path.join(dir, 'data', 'pages', `${id}.json`);
+
+  const page = storage.savePage(null, { title: '自分' });
+  assert.equal(storage.isOwnChange(file(page.id)), true);
+
+  // 外のプロセス(ナレッジのスクリプトなど)が書き換えた
+  fs.writeFileSync(file(page.id), JSON.stringify({ ...page, title: '外' }));
+  assert.equal(storage.isOwnChange(file(page.id)), false);
+
+  // 自分で削除したのは自分の変更、外で削除されたのは外の変更
+  storage.deletePage(page.id);
+  assert.equal(storage.isOwnChange(file(page.id)), true);
+  const other = storage.savePage(null, { title: '外で消す' });
+  fs.unlinkSync(file(other.id));
+  assert.equal(storage.isOwnChange(file(other.id)), false);
+
+  // 一度も書いていないファイルは外の変更
+  assert.equal(storage.isOwnChange(file('unknown')), false);
+
+  // フォルダの一覧も同じ
+  const foldersFile = path.join(dir, 'data', 'folders.json');
+  storage.createFolder('メモ');
+  assert.equal(storage.isOwnChange(foldersFile), true);
+  fs.writeFileSync(foldersFile, '{"formatVersion":2,"folders":[]}');
+  assert.equal(storage.isOwnChange(foldersFile), false);
+});

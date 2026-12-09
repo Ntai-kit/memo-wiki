@@ -8,32 +8,53 @@
  * 新しい機能を追加するときは、ここにハンドラを1行追加し、
  * preload.js に対応するAPIを1行追加すればよい。
  */
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const metadata = require('./metadata');
 const cleanup = require('./cleanup');
 const exporter = require('./exporter');
 
-function register(storage, updater, whatsnew) {
+function register(storage, updater, whatsnew, windows) {
+  /**
+   * データを変える操作を登録する。
+   * 変えたあと、ほかのウィンドウへ「変わった」と知らせ、一覧や開いているページを合わせ直させる。
+   * pageIdOf … 結果と引数から、変わったページのIDを取り出す(ページ以外の変更なら省略)
+   */
+  const handleChange = (channel, kind, action, pageIdOf = () => null) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      const result = action(...args);
+      windows.notifyOthers(event.sender, { kind, pageId: pageIdOf(result, args), source: 'window' });
+      return result;
+    });
+  };
+  const firstArg = (_result, args) => args[0];
+
   // ページ操作
   ipcMain.handle('pages:list', () => storage.listPages());
   ipcMain.handle('pages:load', (_e, id) => storage.loadPage(id));
-  ipcMain.handle('pages:save', (_e, id, fields) => storage.savePage(id, fields));
-  ipcMain.handle('pages:delete', (_e, id) => storage.deletePage(id));
-  ipcMain.handle('pages:move', (_e, id, folderId) => storage.movePage(id, folderId));
+  handleChange('pages:save', 'saved', (id, fields) => storage.savePage(id, fields), (page) => page.id);
+  // 開いたあとにほかで変わっていなければ保存する。変わっていたら { conflict: true } を返す
+  handleChange(
+    'pages:saveIfUnchanged',
+    'saved',
+    (id, fields, baseUpdatedAt) => storage.savePageIfUnchanged(id, fields, baseUpdatedAt),
+    (result) => result.page?.id ?? null
+  );
+  handleChange('pages:delete', 'deleted', (id) => storage.deletePage(id), firstArg);
+  handleChange('pages:move', 'moved', (id, folderId) => storage.movePage(id, folderId), firstArg);
 
   // ごみ箱
   ipcMain.handle('trash:list', () => storage.listTrash());
-  ipcMain.handle('trash:put', (_e, id) => storage.trashPage(id));
-  ipcMain.handle('trash:restore', (_e, id) => storage.restorePage(id));
-  ipcMain.handle('trash:empty', () => storage.emptyTrash());
+  handleChange('trash:put', 'trashed', (id) => storage.trashPage(id), firstArg);
+  handleChange('trash:restore', 'restored', (id) => storage.restorePage(id), firstArg);
+  handleChange('trash:empty', 'trashEmptied', () => storage.emptyTrash());
   ipcMain.handle('trash:days', () => storage.TRASH_DAYS);
 
   // フォルダ
   ipcMain.handle('folders:list', () => storage.listFolders());
-  ipcMain.handle('folders:create', (_e, name, parentId) => storage.createFolder(name, parentId));
-  ipcMain.handle('folders:move', (_e, id, parentId) => storage.moveFolder(id, parentId));
-  ipcMain.handle('folders:rename', (_e, id, name) => storage.renameFolder(id, name));
-  ipcMain.handle('folders:delete', (_e, id) => storage.deleteFolder(id));
+  handleChange('folders:create', 'folders', (name, parentId) => storage.createFolder(name, parentId));
+  handleChange('folders:move', 'folders', (id, parentId) => storage.moveFolder(id, parentId));
+  handleChange('folders:rename', 'folders', (id, name) => storage.renameFolder(id, name));
+  handleChange('folders:delete', 'folders', (id) => storage.deleteFolder(id));
   ipcMain.handle('pages:search', (_e, query) => storage.searchPages(query));
   ipcMain.handle('pages:graph', () => storage.buildGraph());
 
@@ -92,6 +113,24 @@ function register(storage, updater, whatsnew) {
   ipcMain.handle('window:repaint', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && !win.isDestroyed()) win.webContents.invalidate();
+  });
+
+  // メモを新しいウィンドウで開く(ページ一覧やリンクの中クリック)
+  ipcMain.handle('window:openPage', (event, pageId) => {
+    windows.openPageInNewWindow(pageId, BrowserWindow.fromWebContents(event.sender));
+  });
+
+  // ページ一覧やリンクの右クリックメニュー。Windows 標準のメニューを、押した場所に出す
+  ipcMain.handle('menu:page', (event, pageId) => {
+    if (!windows.isPageId(pageId)) return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    Menu.buildFromTemplate([
+      {
+        label: '新しいウィンドウで開く',
+        click: () => windows.openPageInNewWindow(pageId, win),
+      },
+    ]).popup({ window: win });
   });
 
   // 外部リンクはOSの既定ブラウザで開く
